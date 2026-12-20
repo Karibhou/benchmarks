@@ -133,6 +133,31 @@ class PagesWorkflowTest(unittest.TestCase):
         self.assertIn("needs.build.outputs.stale == 'true'", cond[0])
         self.assertEqual(self.job_permissions("alert-on-stale"), ["permissions:", "issues: write"])
 
+    def test_silent_hives_alert_wired_to_per_hive_step(self):
+        # Same hops as the stale alert: step id -> build output -> job `if:`.
+        build = self.job("build")
+        out = [l for l in build if l.startswith("silent_hives:")]
+        self.assertEqual(len(out), 1, "build must export a silent_hives output")
+        m = re.search(r"steps\.([\w-]+)\.outcome == 'failure'", out[0])
+        self.assertIsNotNone(m, out[0])
+        self.assertIn("id: " + m.group(1), build, "silent_hives reads a step id the build job lacks")
+        idx = build.index("id: " + m.group(1))
+        start = max(i for i in range(idx) if build[i].startswith("- "))
+        end = next((i for i in range(idx, len(build)) if build[i].startswith("- ")), len(build))
+        step = build[start:end]
+        self.assertIn("continue-on-error: true", step, "a silent hive must alert, not block the deploy")
+        run = [l for l in step if l.startswith("run:")]
+        self.assertEqual(len(run), 1)
+        self.assertIn("scripts/check-freshness.py --per-hive", run[0])
+
+        alert = self.job("alert-on-silent-hives")
+        self.assertIn("needs: build", alert)
+        cond = [l for l in alert if l.startswith("if:")]
+        self.assertEqual(len(cond), 1)
+        self.assertIn("github.event_name == 'schedule'", cond[0])
+        self.assertIn("needs.build.outputs.silent_hives == 'true'", cond[0])
+        self.assertEqual(self.job_permissions("alert-on-silent-hives"), ["permissions:", "issues: write"])
+
     def test_pricing_drift_alert_wired_to_pricing_step(self):
         # Same hops as the stale alert: step id -> build output -> job `if:`.
         build = self.job("build")
