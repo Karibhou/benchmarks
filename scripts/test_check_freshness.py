@@ -43,6 +43,64 @@ class CheckTest(unittest.TestCase):
         self.assertIn("not a UTC timestamp", msg)
 
 
+def hive(hid, latest, **kw):
+    return {"hive_id": hid, "latest_published_at": latest, "synthetic": False, **kw}
+
+
+class CheckHivesTest(unittest.TestCase):
+    # NOW = 2026-12-07T12:00Z; 14d silent, 90d dormant
+
+    def test_all_fresh(self):
+        index = {"hives": [hive("a", "2026-12-07T10:00:00Z"), hive("b", "2026-11-30T00:00:00Z")]}
+        ok, msg = cf.check_hives(index, 14, 90, NOW)
+        self.assertTrue(ok)
+        self.assertTrue(msg.startswith("fresh: 0 of 2 hives"), msg)
+
+    def test_one_silent_hive_fails_while_aggregate_is_fresh(self):
+        index = {"latest_published_at": "2026-12-07T10:00:00Z",
+                 "hives": [hive("a", "2026-12-07T10:00:00Z"), hive("b", "2026-11-07T12:00:00Z")]}
+        self.assertTrue(cf.check(index, 24, NOW)[0])  # the blind spot: the aggregate passes
+        ok, msg = cf.check_hives(index, 14, 90, NOW)
+        self.assertFalse(ok)
+        self.assertTrue(msg.startswith("silent: 1 of 2 hives have not published in 14d"), msg)
+        self.assertIn("  b latest_published_at=2026-11-07T12:00:00Z age_d=30.0", msg)
+        self.assertNotIn("  a ", msg)
+
+    def test_boundaries(self):
+        # exactly 14d old is fresh; exactly 90d old is still silent; past 90d is dormant
+        index = {"hives": [hive("a", "2026-11-23T12:00:00Z"), hive("b", "2026-09-08T12:00:00Z"),
+                           hive("c", "2026-09-08T11:00:00Z")]}
+        ok, msg = cf.check_hives(index, 14, 90, NOW)
+        self.assertFalse(ok)
+        self.assertTrue(msg.startswith("silent: 1 of 3"), msg)
+        silent, dormant = msg.split("\nsilent:\n")[1].split("\ndormant:\n")
+        self.assertIn("  b ", silent)
+        self.assertIn("  c ", dormant)
+
+    def test_dormant_listed_but_not_alerted(self):
+        index = {"hives": [hive("a", "2026-12-07T10:00:00Z"), hive("old", "2026-07-01T00:00:00Z")]}
+        ok, msg = cf.check_hives(index, 14, 90, NOW)
+        self.assertTrue(ok)
+        self.assertIn("dormant, not alerted: 1 past 90d", msg)
+        self.assertIn("dormant:\n  old latest_published_at=2026-07-01T00:00:00Z", msg)
+
+    def test_synthetic_ignored(self):
+        ok, msg = cf.check_hives({"hives": [hive("s", "2026-10-01T00:00:00Z", synthetic=True)]}, 14, 90, NOW)
+        self.assertTrue(ok)
+        self.assertIn("0 of 0 hives", msg)
+
+    def test_missing_or_bad_timestamp_is_silent(self):
+        for latest in (None, "yesterday"):
+            ok, msg = cf.check_hives({"hives": [hive("a", latest)]}, 14, 90, NOW)
+            self.assertFalse(ok)
+            self.assertIn("not a UTC timestamp", msg)
+
+    def test_no_hives_passes(self):
+        # losing every hive is the aggregate check's job
+        for index in ({}, {"hives": []}):
+            self.assertTrue(cf.check_hives(index, 14, 90, NOW)[0])
+
+
 class MainTest(unittest.TestCase):
     def run_main(self, index, *flags):
         with tempfile.TemporaryDirectory() as d:
@@ -66,6 +124,26 @@ class MainTest(unittest.TestCase):
         self.assertIn("stale:", err)
         rc, _, _ = self.run_main({"latest_published_at": old}, "--max-age-hours", "48")
         self.assertEqual(rc, 0)
+
+    def test_per_hive_exit_codes(self):
+        now = dt.datetime.now(dt.timezone.utc)
+
+        def ts(days):
+            return (now - dt.timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        index = {"latest_published_at": ts(0), "hives": [hive("a", ts(0)), hive("b", ts(20))]}
+        rc, _, _ = self.run_main(index)  # the aggregate stays fresh
+        self.assertEqual(rc, 0)
+        rc, _, err = self.run_main(index, "--per-hive")
+        self.assertEqual(rc, 1)
+        self.assertIn("silent: 1 of 2", err)
+        self.assertIn("  b ", err)
+        rc, out, _ = self.run_main(index, "--per-hive", "--max-silent-days", "30")
+        self.assertEqual(rc, 0)
+        self.assertIn("fresh:", out)
+        rc, out, _ = self.run_main(index, "--per-hive", "--dormant-days", "15")
+        self.assertEqual(rc, 0)
+        self.assertIn("dormant:", out)
 
 
 if __name__ == "__main__":

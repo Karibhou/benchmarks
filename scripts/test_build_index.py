@@ -173,6 +173,19 @@ class MainTest(unittest.TestCase):
         self.assertEqual(len(idx["hives"]), 2)
         self.assertEqual(sum(c["n"] for c in idx["cells"] if not c["synthetic"]), 1)
 
+    def test_hives_keep_own_latest_published_at(self):
+        # per-hive freshness (check-freshness.py --per-hive) needs each hive's newest record
+        with tempfile.TemporaryDirectory() as d:
+            write(d, "x.json", [
+                record("r1", published_at="2026-03-01T00:00:00Z"),
+                record("r2", published_at="2026-03-20T00:00:00Z"),
+                record("r3", published_at="2026-01-05T00:00:00Z", source={"org": "acme", "hive_id": "h2"}),
+            ])
+            _, idx, _ = run_main(d)
+        self.assertEqual({h["hive_id"]: h["latest_published_at"] for h in idx["hives"]},
+                         {"h1": "2026-03-20T00:00:00Z", "h2": "2026-01-05T00:00:00Z"})
+        self.assertTrue(all("_latest" not in h for h in idx["hives"]))
+
     def test_coverage_attributed_vs_anonymized(self):
         with tempfile.TemporaryDirectory() as d:
             recs = [record("a1"), record("a2"),

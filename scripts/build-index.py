@@ -175,7 +175,7 @@ def main():
         c["cost_usd"], c["cost_merged_usd"] = round(c["cost_usd"], 4), round(c["cost_merged_usd"], 4)
     for h in hives.values():
         h["orgs"] = sorted(h["orgs"])
-        h.pop("_latest")
+        h["latest_published_at"] = h.pop("_latest")  # per-hive freshness (scripts/check-freshness.py --per-hive)
     real = [r for r in recs if not r.get("synthetic")]
     index = {
         "generated_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),

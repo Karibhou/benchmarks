@@ -17,6 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       stale: ${{ steps.freshness.outcome == 'failure' }}
+      silent_hives: ${{ steps.hive_freshness.outcome == 'failure' }}
       pricing_drift: ${{ steps.pricing.outcome == 'failure' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -41,6 +42,11 @@ jobs:
         if: github.event_name == 'schedule'
         continue-on-error: true
         run: python3 scripts/check-freshness.py data/index.json
+      - name: Per-hive freshness
+        id: hive_freshness
+        if: github.event_name == 'schedule'
+        continue-on-error: true
+        run: python3 scripts/check-freshness.py --per-hive data/index.json
       - name: Guard against temp artifacts
         run: scripts/check-no-temp-artifacts.sh
       - name: Assemble site
@@ -109,6 +115,27 @@ jobs:
           if [ "$open" = "0" ]; then
             gh issue create --title "$title" \
               --body "The newest fleet record is more than 24h old ($RUN_URL). The site deploys, but the hub has stopped publishing. Follow runbooks/pages-deploy-failed.md (Detect: latest_published_at old)."
+          fi
+
+  alert-on-silent-hives:
+    if: github.event_name == 'schedule' && needs.build.outputs.silent_hives == 'true'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Report silent hives
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="benchmarks: a hive has not published in 14d"
+          open=$(gh issue list --state open --search "\"$title\" in:title" --json title \
+            --jq '[.[] | select(.title == "benchmarks: a hive has not published in 14d")] | length')
+          if [ "$open" = "0" ]; then
+            gh issue create --title "$title" \
+              --body "At least one hive's newest record is 14-90 days old while the fleet as a whole is still publishing ($RUN_URL, step Per-hive freshness lists the hive ids and ages). Its leaderboard rows are frozen at its last month. Follow runbooks/pages-deploy-failed.md (Detect: one hive silent) to tell a broken export from a wind-down."
           fi
 
   alert-on-pricing-drift:
