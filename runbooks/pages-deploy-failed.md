@@ -30,7 +30,8 @@ Four issues can open on their own. Each links the run that opened it:
 - `benchmarks: schema/pricing.json has drifted from hive pricing.go`: the
   nightly scheduled run found `schema/pricing.json` out of step with hive's
   pricing (`alert-on-pricing-drift`). The site still deployed, but costs use
-  stale rates until the changed rows are copied over.
+  stale rates until the changed rows are copied over. Go to
+  [Sync the price table](#sync-the-price-table).
 
 Manual and pull request runs open no issue, and push runs never check freshness.
 
@@ -75,6 +76,7 @@ because that commit usually holds the cause.
 | `Build and validate index`, a `jq` parse error | A file under `data/` is not valid JSON. | Run `jq empty` on each file changed since the last green commit: `git diff --name-only <last-green>..main -- data`. |
 | `Unit tests` or `Site unit tests` | A code change broke a test. Fleet commits do not touch code, so look at the last non-fleet commit. | Reproduce locally (see below). |
 | `Guard against temp artifacts` | A build step left an untracked file in the tree. | The step prints the paths. |
+| `Pricing drift check` (`::warning::` lines; the step never fails the run) | hive changed `pkg/tokens/pricing.go` and `schema/pricing.json` was not synced. On nightly runs this opens the pricing-drift issue. | `python3 scripts/check-pricing-drift.py` lists the changed rows. Go to [Sync the price table](#sync-the-price-table). |
 | `deploy` (with `build` green) | GitHub Pages or Actions side, or the `github-pages` environment settings. | Check <https://www.githubstatus.com/>, then re-run the job. |
 
 Reproduce the build locally, the same way CI runs it:
@@ -115,6 +117,24 @@ start a run manually:
 ```sh
 gh workflow run pages --repo hivecommons/benchmarks --ref main
 ```
+
+### Sync the price table
+
+Use this for the `benchmarks: schema/pricing.json has drifted from hive pricing.go`
+issue. The site is up; only the cost figures use old rates.
+
+1. List the differences: `python3 scripts/check-pricing-drift.py`. It fetches
+   the `pricing.go` named in the `source` field of `schema/pricing.json` and
+   prints each row that was added, removed or changed.
+2. Copy the changed rows from that `source` file into `schema/pricing.json`
+   (keys are normalized model ids, see its `$comment`), and set `as_of` to the
+   date of the hive change.
+3. Pin the corrected rows in `PinnedPriceTableTest` in
+   `scripts/test_costlib.py`, so a later edit cannot silently revert them.
+4. Check: `python3 scripts/check-pricing-drift.py --fail` exits 0, and
+   `python3 -m unittest discover -s scripts -p 'test_*.py'` passes.
+5. Open one PR with both files; #79 and #98 are examples. Close the issue when
+   it merges (see [After the incident](#after-the-incident)).
 
 ## Rollback
 
