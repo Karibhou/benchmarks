@@ -217,7 +217,7 @@ so the fix stays.
 
 ## After the incident
 
-The `pages` workflow closes three of the alert issues itself, with a comment
+The `pages` workflow closes four of the alert issues itself, with a comment
 linking the recovering run:
 
 - `pages: build or deploy failed` closes when a scheduled or `main` push run
@@ -226,23 +226,30 @@ linking the recovering run:
   finds the newest fleet record fresh again.
 - `benchmarks: schema/pricing.json has drifted from hive pricing.go` closes when
   a nightly scheduled run finds no drift.
+- `benchmarks: a hive has not published in 14d` closes when a nightly scheduled
+  run finds no hive 14 to 90 days silent: each one is publishing again or aged
+  past the 90-day dormancy threshold (`--dormant-days`). Dormancy is the
+  check's own wind-down determination, and the only end a consent-opted-out
+  hive's row can reach, because it publishes no org or repo name its owner
+  could be addressed by.
 
 While one of these issues is open, a repeat failure comments its run URL on the
 existing issue instead of opening a duplicate, so check the comments for a
-second, different outage.
+second, different outage. The silent-hives issue is the exception: it gets no
+repeat comments, so read the newest nightly run's `Per-hive freshness` step for
+the current list.
 
 Close issues by hand when the workflow cannot: the `benchmarks: live site failed verification` issue
 once the live `latest_published_at` is fresh again, the `benchmarks: live-verify run failed`
-issue once a scheduled `live-verify` run is green again, the
-`benchmarks: a hive has not published in 14d` issue once each listed hive is
-publishing again, its owner confirmed it was wound down, or it aged past the
-90-day dormancy threshold (`--dormant-days`) — the check's own wind-down
-determination, and the only end a consent-opted-out hive's row can reach,
-because it publishes no org or repo name its owner could be addressed by —
-and any issue whose
+issue once a scheduled `live-verify` run is green again, and any issue whose
 recovery run has not happened yet (the stale and pricing issues close on the
 next nightly run, so close them manually if you need to clear them sooner). A
 stale open issue otherwise suppresses new alerts of its class.
+
+Closing the silent-hives issue by hand does not hold while any hive is still 14
+to 90 days silent, even if every owner confirmed a wind-down: the check cannot
+see that confirmation, so the next nightly run opens a new issue. Record the
+confirmation on the open issue and let the workflow close it.
 
 If the site was stale for more than a few hours, or wrong numbers were
 published, open an issue with the

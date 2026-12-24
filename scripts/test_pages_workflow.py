@@ -208,6 +208,18 @@ class PagesWorkflowTest(unittest.TestCase):
         self.assertIn("needs.build.result == 'success'", cond)
         self.assertIn("needs.build.outputs.stale != 'true'", cond)
 
+    def test_recover_silent_hives_wired_to_silent_hives_output(self):
+        self.assertTrue(any(l.startswith("silent_hives:") for l in self.job("build")))
+        cond = self._recover("recover-silent-hives")
+        self.assertIn("github.event_name == 'schedule'", cond)
+        self.assertIn("needs.build.result == 'success'", cond)
+        self.assertIn("needs.build.outputs.silent_hives != 'true'", cond)
+        # The close job finds the issue by exact title, so it must be the title the alert opens.
+        opened, closed = ([l for l in self.job(n) if l.startswith("title=")]
+                          for n in ("alert-on-silent-hives", "recover-silent-hives"))
+        self.assertEqual(len(opened), 1)
+        self.assertEqual(opened, closed)
+
     def test_recover_pricing_drift_wired_to_drift_output(self):
         self.assertTrue(any(l.startswith("pricing_drift:") for l in self.job("build")))
         cond = self._recover("recover-pricing-drift")

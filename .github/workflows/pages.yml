@@ -203,6 +203,25 @@ jobs:
             gh issue close "$n" --comment "Recovered: the newest fleet record is fresh again ($RUN_URL). Closing automatically."
           done
 
+  recover-silent-hives:
+    if: always() && github.event_name == 'schedule' && needs.build.result == 'success' && needs.build.outputs.silent_hives != 'true'
+    needs: [build, deploy]
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Close alert issue on recovery
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="benchmarks: a hive has not published in 14d"
+          for n in $(gh issue list --state open --search "\"$title\" in:title" --json number,title \
+            | jq -r --arg t "$title" '.[] | select(.title == $t) | .number'); do
+            gh issue close "$n" --comment "Recovered: no hive is 14-90 days silent any more; each one is publishing again or past the 90-day dormancy threshold ($RUN_URL, step Per-hive freshness). Closing automatically."
+          done
+
   recover-pricing-drift:
     if: always() && github.event_name == 'schedule' && needs.build.result == 'success' && needs.build.outputs.pricing_drift != 'true'
     needs: [build, deploy]
