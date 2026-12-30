@@ -74,7 +74,7 @@ class LoadTest(unittest.TestCase):
             write(d, "index.json", [record("skipme")])
             write(d, "a/index.json", [record("skipme2")])
             write(d, "notes.txt", "ignored")
-            ids = sorted(r["id"] for r in bi.load(d))
+            ids = sorted(r["id"] for _, r in bi.load(d))
         self.assertEqual(ids, ["1", "2", "3"])
 
     def test_load_empty_dir(self):
@@ -112,6 +112,31 @@ class MainTest(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIsNone(idx)
         self.assertIn("duplicate ids", err)
+
+    def test_duplicate_ids_report_file_hive_and_publish_time_of_each_copy(self):
+        with tempfile.TemporaryDirectory() as d:
+            write(d, "fleet/a/2026-11.json", [record("dup", published_at="2026-11-01T00:00:00Z", source={"org": "acme", "hive_id": "h1"})])
+            # h1's re-publish supersedes its November copy, so this file is the one named
+            write(d, "fleet/a/2026-12.json", [record("dup", published_at="2026-12-01T00:00:00Z", source={"org": "acme", "hive_id": "h1"})])
+            write(d, "fleet/b/2026-12.json", [record("dup", published_at="2026-12-02T00:00:00Z", source={"org": "acme"}), record("ok")])
+            rc, _, err = run_main(d)
+            want = ["duplicate ids: 1",
+                    f"dup: {os.path.join(d, 'fleet/a/2026-12.json')} (hive_id=h1, published_at=2026-12-01T00:00:00Z)",
+                    f"dup: {os.path.join(d, 'fleet/b/2026-12.json')} (hive_id=missing, published_at=2026-12-02T00:00:00Z)"]
+        self.assertEqual(rc, 1)
+        self.assertEqual(err.splitlines(), want)
+
+    def test_duplicate_ids_report_is_bounded(self):
+        n = bi.MAX_DUPLICATES_LISTED + 2
+        with tempfile.TemporaryDirectory() as d:
+            for hive in ("h1", "h2"):
+                write(d, f"{hive}.json", [record(f"r{i}", source={"org": "acme", "hive_id": hive}) for i in range(n)])
+            rc, _, err = run_main(d)
+        lines = err.splitlines()
+        self.assertEqual(rc, 1)
+        self.assertEqual(lines[0], f"duplicate ids: {n}")
+        self.assertEqual(len(lines), 1 + 2 * bi.MAX_DUPLICATES_LISTED + 1)
+        self.assertEqual(lines[-1], "... and 2 more duplicate id(s)")
 
     def test_republish_from_same_hive_keeps_latest(self):
         with tempfile.TemporaryDirectory() as d:
