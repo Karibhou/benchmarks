@@ -221,8 +221,11 @@ class RunbookPagesDeployFailedTest(unittest.TestCase):
         self.assertIn("`::warning::hub status unavailable`", self.runbook)
 
     def test_never_published_case_is_pinned_to_the_script(self):
-        # #199: the section labels on-call greps the step log for, and the
-        # Detect bullet and alert body that send them to the case.
+        # #199: the section labels on-call greps the named (local) output for,
+        # the Detect bullet and alert body that send them to the case, and the
+        # privacy rule that keeps never-published hive ids out of the public
+        # workflow log (review on #204): the script must withhold them by
+        # default and the runbook must say how to name them locally.
         script = read(os.path.join(REPO, "scripts", "check-freshness.py"))
         flat = " ".join(self.detect.split())
         for label in ("never published:", "never published, not alerted:"):
@@ -230,6 +233,10 @@ class RunbookPagesDeployFailedTest(unittest.TestCase):
             self.assertIn("`%s`" % label, flat)
         self.assertIn("hub_records={", script)
         self.assertIn("`hub_records`", flat)
+        self.assertIn('ap.add_argument("--name-unpublished"', script)
+        self.assertIn("hive ids withheld", script)
+        self.assertIn("--name-unpublished", flat)
+        self.assertIn("withholds their ids", flat)
         bullet = " ".join(dict(self.detect_bullets())["benchmarks: a hive has not published in 14d"].split())
         self.assertIn("never had a record in the index", bullet)
         self.assertIn("one hive never published case below", bullet)
